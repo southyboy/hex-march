@@ -115,9 +115,9 @@ const MAPS = 5, RAMP = 0.15;
 
 // Difficulty: starting stock, fog, number of objectives, and how much bad terrain there is.
 const DIFF = {
-  easy:  {name:'Easy',   start:{troops:100, food:80, water:80, supplies:20}, fog:false, goals:2, bad:0.8, resupply:{food:45, water:45, supplies:8}},
-  normal:{name:'Normal', start:{troops:100, food:60, water:60, supplies:15}, fog:true,  goals:2, bad:1, resupply:{food:35, water:35, supplies:6}},
-  hard:  {name:'Hard',   start:{troops:100, food:48, water:48, supplies:10}, fog:true,  goals:3, bad:1.4, resupply:{food:28, water:28, supplies:5}}
+  easy:  {name:'Easy',   start:{troops:100, food:80, water:80, supplies:20}, fog:false, goals:2, bad:0.8, resupply:{food:45, water:50, supplies:8}},
+  normal:{name:'Normal', start:{troops:100, food:60, water:60, supplies:15}, fog:true,  goals:2, bad:1, resupply:{food:35, water:40, supplies:6}},
+  hard:  {name:'Hard',   start:{troops:100, food:48, water:48, supplies:10}, fog:true,  goals:3, bad:1.4, resupply:{food:28, water:33, supplies:5}}
 };
 const BAD = ['mountain','desert','swamp','snow'];
 
@@ -127,7 +127,7 @@ const T = {
   forest:  {name:'Forest',    fill:'#3e8e41', dark:'#22602a', w:14, fx:{supplies:10}, txt:'+10 supplies, 25% chance of ambush (−10 troops)'},
   village: {name:'Village',   fill:'#c9a77c', dark:'#9c7d55', w:6,  fx:{troops:15}, txt:'+15 troops (but more mouths to feed)'},
   hills:   {name:'Hills',     fill:'#b5a35a', dark:'#8e7f3f', w:8,  fx:{}, txt:'Easy going: half food and water cost to march onto'},
-  water:   {name:'Lake',      fill:'#3a8fd9', dark:'#2369a8', w:9,  fx:{water:20}, txt:'+20 water, but double costs to cross'},
+  water:   {name:'Lake',      fill:'#3a8fd9', dark:'#2369a8', w:11, fx:{water:20}, txt:'+20 water, but double costs to cross'},
   mountain:{name:'Mountains', fill:'#8d8a86', dark:'#5f5c58', w:9,  fx:{supplies:-4}, txt:'−4 supplies, but you see 2 tiles further'},
   desert:  {name:'Desert',    fill:'#e8c872', dark:'#c9a54c', w:9,  fx:{water:-10}, txt:'−10 water'},
   swamp:   {name:'Swamp',     fill:'#5f7a4a', dark:'#3f5532', w:8,  fx:{troops:-8}, txt:'−8 troops (sickness)'},
