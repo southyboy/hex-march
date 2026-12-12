@@ -63,10 +63,17 @@ details ul{margin:8px 0 4px;padding-left:20px}
 #peek.show{display:block}#peek.top{top:8px}#peek.bottom{bottom:8px}
 #peek p{margin:0}#peek p+p{margin-top:3px}
 #end{position:absolute;inset:0;display:none;place-items:center;background:rgba(10,20,20,.78);border-radius:16px;text-align:center;padding:20px}
-#end.show{display:grid}
+#end.show{display:flex}
+#end>div{margin:auto;width:100%}
 #end h2{font-size:36px;line-height:1.05;margin-bottom:6px}
 #end p{margin:0 0 6px;color:var(--soft)}
 #end .score{font-size:28px;font-weight:800;color:var(--ink);margin:10px 0 16px}
+#end{overflow-y:auto}
+@media(max-width:600px){#end{padding:10px 12px}#end h2{font-size:26px;margin-bottom:2px}#end p{font-size:14px;margin-bottom:4px}#end .pick{margin:6px 0}.perks{gap:6px}.perk{padding:7px 12px}.perk b{font-size:16px}.perk small{font-size:13px}}
+#end .pick{color:var(--ink);font-weight:700;margin:10px 0 8px}
+.perks{display:grid;gap:8px;margin-bottom:6px}
+.perk{display:block;text-align:left;border-radius:12px;padding:10px 14px;background:var(--ink);color:#1b2f2e;line-height:1.3}
+.perk b{display:block;font-size:17px}.perk small{display:block;font-weight:400;font-size:14px;color:#3d4f4e}
 @media(prefers-reduced-motion:reduce){.ring{animation:none}}
 </style>
 </head>
@@ -94,6 +101,8 @@ details ul{margin:8px 0 4px;padding-left:20px}
     <div id="log"></div>
   </div>
   <aside>
+    <h2>Upgrades</h2>
+    <ul class="goals" id="perks"></ul>
     <h2>Objectives</h2>
     <ul class="goals" id="goals"></ul>
     <h2>Terrain</h2>
@@ -111,6 +120,7 @@ details ul{margin:8px 0 4px;padding-left:20px}
         <li>Every map has at least one winning route, though forest ambushes can still go against you.</li>
         <li>A run is 5 maps in a row. Your troops, food, water and supplies carry over from one map to the next, topped up by a supply camp, and each map has more bad terrain than the last.</li>
         <li>Each map has its own objectives, worth 25 points each.</li>
+        <li>After each map, choose 1 of 3 upgrades for the rest of the run (1 of 4 if you completed every objective on that map).</li>
         <li>Reach the flag on all 5 maps to finish the run. Score: troops + supplies left at the end, plus all your objective points.</li>
       </ul>
     </details>
@@ -147,6 +157,45 @@ const T = {
 };
 const WAGON_FX = {supplies:10, food:10};
 const LABEL = {troops:'troops', food:'food', water:'water', supplies:'supplies'};
+
+// Upgrades: pick one after each map; each lasts for the rest of the run.
+const PERKS = {
+  foragers:     {name:'Foragers',       txt:'Grassland gives +8 more food.'},
+  diviners:     {name:'Water diviners', txt:'Lakes give +10 more water.'},
+  mules:        {name:'Pack mules',     txt:'Lakes no longer cost double to cross.'},
+  hardy:        {name:'Hardy troops',   txt:'Swamps cost no troops.'},
+  waterskins:   {name:'Waterskins',     txt:'Deserts cost 5 water instead of 10.'},
+  furs:         {name:'Furs',           txt:'Tundra costs no food.'},
+  mountaineers: {name:'Mountaineers',   txt:'Mountains cost no supplies.'},
+  rangers:      {name:'Rangers',        txt:'No ambushes in forests.'},
+  recruiters:   {name:'Recruiters',     txt:'Villages give +25 troops instead of 15.'},
+  scouts:       {name:'Scouts',         txt:'See 2 tiles out everywhere (3 from mountains).', fogOnly:true},
+  rations:      {name:'Short rations',  txt:'Every 18 troops eat 1 food and water, instead of every 15.'},
+  quarter:      {name:'Quartermaster',  txt:'Supply camps give 50% more, starting now.'}
+};
+const has = id => run.perks.includes(id);
+// A terrain's effect on entering it, after upgrades.
+function tileFx(type){
+  const fx = {...T[type].fx};
+  if (type === 'grass' && has('foragers')) fx.food += 8;
+  if (type === 'water' && has('diviners')) fx.water += 10;
+  if (type === 'swamp' && has('hardy')) delete fx.troops;
+  if (type === 'desert' && has('waterskins')) fx.water = -5;
+  if (type === 'snow' && has('furs')) delete fx.food;
+  if (type === 'mountain' && has('mountaineers')) delete fx.supplies;
+  if (type === 'village' && has('recruiters')) fx.troops = 25;
+  return fx;
+}
+// Which terrain each upgrade changes, so the preview can describe a tile as it now is.
+const PERK_TYPE = {foragers:'grass', diviners:'water', mules:'water', hardy:'swamp', waterskins:'desert', furs:'snow', mountaineers:'mountain', rangers:'forest', recruiters:'village'};
+function tileText(type){
+  if (!run.perks.some(id => PERK_TYPE[id] === type)) return T[type].txt;
+  let txt = fmt(tileFx(type)) || 'no effect';
+  if (type === 'forest') txt += has('rangers') ? ', and no ambushes' : ', 25% chance of ambush (−10 troops)';
+  if (type === 'water' && !has('mules')) txt += ', but double costs to cross';
+  if (type === 'mountain') txt += ', and you see further';
+  return txt + ' (upgraded)';
+}
 
 // Objectives. state(): 'ok' = met right now, 'fail' = can no longer be met, '' = not yet.
 const GOALS = [
@@ -212,7 +261,7 @@ const store = {
 let diff = DIFF[store.get('diff')] ? store.get('diff') : 'normal';
 let quick = store.get('quick') === '1'; // touch screens: one tap marches instead of previewing first
 let g; // the current map
-let run = {level:1, bonus:0}; // the current run: which map you're on, and objective points so far
+let run = {level:1, bonus:0, perks:[]}; // the current run: map number, objective points so far, upgrades picked
 let next = null; // what the end-screen button does
 
 const idx = (c,r) => r*COLS + c;
@@ -229,7 +278,7 @@ function reveal(i, radius){
 }
 
 function newRun(){
-  run = {level:1, bonus:0};
+  run = {level:1, bonus:0, perks:[]};
   newGame();
 }
 
@@ -258,7 +307,7 @@ function newGame(carry){
   svg.dataset.tries = tries;
   g.tiles.forEach(t=>t.decor = DECOR[t.type]());
   g.trail = [g.pos];
-  reveal(g.pos, 1);
+  reveal(g.pos, has('scouts') ? 2 : 1);
   document.getElementById('end').classList.remove('show');
   hidePeek();
   log(run.level === 1 ? `Map 1 of ${MAPS}. Lead your army across ${MAPS} maps. What's left of it carries on to the next map.` : `Map ${run.level} of ${MAPS}. Your army marches on, and the land grows harsher.`, D.fog ? 'Fog hides the map. Tap a highlighted tile next to your army to march there.' : 'Tap a highlighted tile next to your army to march there.');
@@ -266,7 +315,7 @@ function newGame(carry){
 }
 
 function costOf(type, st = g.st){
-  const m = type === 'water' ? 2 : 1, eat = Math.ceil(st.troops/15);
+  const m = type === 'water' && !has('mules') ? 2 : 1, eat = Math.ceil(st.troops/(has('rations') ? 18 : 15));
   const f = type === 'hills' ? Math.ceil(eat/2) : eat*m;
   return {food:f, water:f, supplies:m};
 }
@@ -295,7 +344,7 @@ function winnable(tiles, from, to, wagon, start){
     if (--budget < 0) return false;
     for (const n of neighbours(pos).sort((a,b)=>dist[a]-dist[b])){
       if (used[n]) continue;
-      const fx = n === to ? {} : {...T[tiles[n].type].fx};
+      const fx = n === to ? {} : tileFx(tiles[n].type);
       if (n === wagon) for (const k in WAGON_FX) fx[k] = (fx[k]||0) + WAGON_FX[k];
       const r = step(st, fx, tiles[n].type).st;
       if (dead(r)) continue;
@@ -316,9 +365,9 @@ function move(i){
   const t = g.tiles[i], st = g.st, before = {...st}, lines = [];
   // Tile effect, only on the first visit.
   if (!t.seen && t.type !== 'exit'){
-    const fx = {...T[t.type].fx};
+    const fx = tileFx(t.type);
     let pre = '';
-    if (t.type === 'forest' && Math.random() < .25){ fx.troops = -10; pre = 'Ambush! '; }
+    if (t.type === 'forest' && !has('rangers') && Math.random() < .25){ fx.troops = -10; pre = 'Ambush! '; }
     for (const k in fx) st[k] += fx[k];
     lines.push(pre + T[t.type].name + ': ' + (fmt(fx) || 'nothing here'));
     if (t.type === 'village') g.villages++;
@@ -335,7 +384,7 @@ function move(i){
   let march = `Marching cost −${cost.food} food, −${cost.water} water, −${cost.supplies} supplies.`;
   if (gone) march += ` Out of supplies: ${gone} troops deserted.`;
   t.seen = true; g.pos = i; g.trail.push(i); g.moves++;
-  reveal(i, t.type === 'mountain' ? 2 : 1);
+  reveal(i, (t.type === 'mountain' ? 2 : 1) + (has('scouts') ? 1 : 0));
   if (t.type === 'mountain' && DIFF[diff].fog) march += ' From the peaks you can see further.';
   log(lines[0], march);
   const delta = {}; for (const k in st) delta[k] = st[k] - before[k];
@@ -363,12 +412,24 @@ function end(won, why){
       <p>Objectives completed: ${done} of ${g.goals.length} (+${done*BONUS})</p>`;
     if (run.level < MAPS){
       // Map cleared: the army, as it is now, marches on to the next map.
-      const carry = {...g.st}, rs = DIFF[diff].resupply;
-      for (const k in rs) carry[k] += rs[k];
+      const carry = {...g.st}, all = done === g.goals.length;
+      const pool = shuffle(Object.keys(PERKS).filter(id => !has(id) && (!PERKS[id].fogOnly || DIFF[diff].fog)));
+      const offer = pool.slice(0, all ? 4 : 3);
       title = `Map ${run.level} cleared`;
-      html = army + `<p>A supply camp waits on the next map: ${fmt(rs)}.</p><div class="score">Objective points so far: ${run.bonus}</div>`;
-      label = `March on to map ${run.level + 1}`;
-      next = () => { run.level++; newGame(carry); };
+      html = `<p>${g.st.troops} troops, ${g.st.food} food, ${g.st.water} water, ${g.st.supplies} supplies. Objectives ${done} of ${g.goals.length} (+${done*BONUS}).</p>
+        <p class="pick">${all ? 'Every objective done, so you get 4 to choose from. ' : ''}Choose an upgrade for the rest of the run:</p>
+        <div class="perks">${offer.map(id=>`<button type="button" class="perk" data-p="${id}"><b>${PERKS[id].name}</b><small>${PERKS[id].txt}</small></button>`).join('')}</div>`;
+      label = '';
+      // Picking an upgrade marches on; the supply camp is worked out after, so Quartermaster counts at once.
+      next = id => {
+        run.perks.push(id);
+        const rs = {...DIFF[diff].resupply};
+        if (has('quarter')) for (const k in rs) rs[k] = Math.round(rs[k]*1.5);
+        for (const k in rs) carry[k] += rs[k];
+        run.level++;
+        newGame(carry);
+        log(`Map ${run.level} of ${MAPS}. ${PERKS[id].name} joins your army. The supply camp gave you ${fmt(rs)}.`, lastLog[1]);
+      };
     } else {
       const score = g.st.troops + g.st.supplies + run.bonus;
       const prev = +(store.get('run-best-'+diff) || 0);
@@ -387,6 +448,7 @@ function end(won, why){
   }
   document.getElementById('endT').textContent = title;
   document.getElementById('again').textContent = label;
+  document.getElementById('again').hidden = !label;
   document.getElementById('endP').innerHTML = html;
   document.getElementById('end').classList.add('show');
   draw({});
@@ -414,18 +476,18 @@ function preview(i){
   const ty = T[t.type], wagon = i === g.wagon && !g.wagonGot;
   if (i === g.pos){ el.innerHTML = `<p><b>${ty.name}:</b> your army is here.</p><p>Tap a highlighted tile next to it to plan a move.</p>`; return; }
   const fresh = !t.seen && t.type !== 'exit';
-  let what = t.type === 'exit' ? 'Reach this to clear the map.' : fresh ? ty.txt + '.' : 'Already visited: no effect, just the marching cost.';
+  let what = t.type === 'exit' ? 'Reach this to clear the map.' : fresh ? tileText(t.type) + '.' : 'Already visited: no effect, just the marching cost.';
   if (wagon) what += ` The lost wagon is here: ${fmt(WAGON_FX)}.`;
   const lines = [`<b>${ty.name}:</b> ${what}`];
   if (!g.over && neighbours(g.pos).includes(i)){
-    const fx = fresh ? {...ty.fx} : {};
+    const fx = fresh ? tileFx(t.type) : {};
     if (wagon) for (const k in WAGON_FX) fx[k] = (fx[k]||0) + WAGON_FX[k];
     const r = step(g.st, fx, t.type).st;
     const after = ['troops','food','water','supplies'].map(k=>{
       const d = r[k] - g.st[k];
       return `${LABEL[k]} ${Math.max(0, r[k])}${d ? ` <span class="${d>0?'up':'down'}">(${d>0?'+':'−'}${Math.abs(d)})</span>` : ''}`;
     }).join(', ');
-    lines.push(`After this move${t.type === 'forest' && fresh ? ' (if there\'s no ambush)' : ''}: ${after}.`);
+    lines.push(`After this move${t.type === 'forest' && fresh && !has('rangers') ? ' (if there\'s no ambush)' : ''}: ${after}.`);
     const doom = r.troops <= 0 ? 'Your army would be wiped out.' : r.food < 0 ? 'You\'d run out of food.' : r.water < 0 ? 'You\'d run out of water.' : '';
     lines.push(doom ? `<span class="down"><b>Warning:</b> ${doom}</span>` : (HOVER ? 'Click to march here.' : 'Tap again to march here.'));
   } else if (!g.over) lines.push('Too far to reach this move.');
@@ -474,6 +536,10 @@ function draw(delta){
   const c = costOf('grass');
   document.getElementById('cost').textContent = `Map ${run.level} of ${MAPS}, move ${g.moves}. Each move costs ${c.food} food, ${c.water} water and ${c.supplies} supply (double on lakes, half food and water on hills).`;
 
+  drawLegend();
+  document.getElementById('perks').innerHTML = run.perks.length
+    ? run.perks.map(id=>`<li class="ok"><b class="mk">✓</b><span><b>${PERKS[id].name}:</b> ${PERKS[id].txt}</span></li>`).join('')
+    : '<li><span>None yet. You choose one after each map.</span></li>';
   document.getElementById('goals').innerHTML = g.goals.map(o=>{
     const s = o.state();
     return `<li class="${s}"><b class="mk">${s==='ok'?'✓':s==='fail'?'✕':''}</b><span>${o.txt}</span><small>${o.prog()}</small></li>`;
@@ -485,9 +551,12 @@ function draw(delta){
   document.getElementById('best').textContent = `Best run score on ${DIFF[diff].name}: ${best || 'none yet'}`;
 }
 
-document.getElementById('legend').innerHTML = Object.keys(T).map(k=>`<li>
+// The terrain list shows each terrain as it is now, after upgrades.
+function drawLegend(){
+  document.getElementById('legend').innerHTML = Object.keys(T).map(k=>`<li>
   <svg viewBox="-22 -22 44 44"><polygon points="${corners(0,0,20)}" fill="${T[k].fill}" stroke="${T[k].dark}" stroke-width="2"/></svg>
-  <div><b>${T[k].name}</b><small>${T[k].txt}</small></div></li>`).join('');
+  <div><b>${T[k].name}</b><small>${tileText(k)}</small></div></li>`).join('');
+}
 
 svg.addEventListener('click', e=>{
   const h = e.target.closest('[data-i]');
@@ -515,6 +584,7 @@ const showQuick = () => { qb.setAttribute('aria-pressed', quick); qb.textContent
 if (!HOVER){ qb.hidden = false; showQuick(); }
 qb.addEventListener('click', ()=>{ quick = !quick; store.set('quick', quick ? '1' : '0'); showQuick(); dismissPeek(); });
 document.getElementById('again').addEventListener('click', () => next && next());
+document.getElementById('endP').addEventListener('click', e=>{ const b = e.target.closest('.perk'); if (b && next) next(b.dataset.p); });
 newRun();
 }
 </script>
