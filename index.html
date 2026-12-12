@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hex march</title>
-<meta name="claude:search" content="A turn-based hex map strategy game. Lead an army across a random map of hexagonal terrain tiles from a camp to an exit flag, one neighbouring tile at a time, through fog of war. Each terrain adds or removes troops, food, water or supplies, a bigger army eats more, and each map has objectives for bonus points. Three difficulty levels and a best score, in an illustrated board-game style.">
+<meta name="claude:search" content="A turn-based hex map strategy game. Lead an army across a random map of hexagonal terrain tiles from a camp to an exit flag, one neighbouring tile at a time, through fog of war. Each run is five maps in a row with the army carried over. Each terrain adds or removes troops, food, water or supplies, a bigger army eats more, and each map has objectives for bonus points. Three difficulty levels and a best score, in an illustrated board-game style.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;700;800&display=swap" rel="stylesheet">
 <style>
@@ -68,7 +68,7 @@ details ul{margin:8px 0 4px;padding-left:20px}
   <h1>Hex march</h1>
   <div class="ctrls">
     <div class="seg" id="diff" role="group" aria-label="Difficulty"></div>
-    <button id="new" type="button">New map</button>
+    <button id="new" type="button">New run</button>
   </div>
   <p id="best"></p>
 </header>
@@ -80,7 +80,7 @@ details ul{margin:8px 0 4px;padding-left:20px}
   <div>
     <div class="board">
       <svg id="map" role="img" aria-label="Hex map. Tap a highlighted tile next to your army to move."></svg>
-      <div id="end"><div><h2 id="endT"></h2><div id="endP"></div><button id="again" type="button">Play again</button></div></div>
+      <div id="end"><div><h2 id="endT"></h2><div id="endP"></div><button id="again" type="button">New run</button></div></div>
     </div>
     <div id="log"></div>
   </div>
@@ -99,7 +99,9 @@ details ul{margin:8px 0 4px;padding-left:20px}
         <li>On Normal and Hard, fog hides the map. You see the tiles around everywhere you've been, and from mountains you see two tiles out.</li>
         <li>You lose if food or water runs out, or your troops reach zero.</li>
         <li>Every map has at least one winning route, though forest ambushes can still go against you.</li>
-        <li>Reach the flag to win. Score: troops + supplies left, plus 25 for each objective completed.</li>
+        <li>A run is 5 maps in a row. Your troops, food, water and supplies carry over from one map to the next, topped up by a supply camp, and each map has more bad terrain than the last.</li>
+        <li>Each map has its own objectives, worth 25 points each.</li>
+        <li>Reach the flag on all 5 maps to finish the run. Score: troops + supplies left at the end, plus all your objective points.</li>
       </ul>
     </details>
   </aside>
@@ -108,12 +110,14 @@ details ul{margin:8px 0 4px;padding-left:20px}
 <script>
 {
 const S = 40, R3 = Math.sqrt(3), K = S/62, COLS = 6, ROWS = 7, BONUS = 25;
+// A run is several maps in a row; the army carries over, and each map has more bad terrain than the last.
+const MAPS = 5, RAMP = 0.15;
 
 // Difficulty: starting stock, fog, number of objectives, and how much bad terrain there is.
 const DIFF = {
-  easy:  {name:'Easy',   start:{troops:100, food:80, water:80, supplies:20}, fog:false, goals:2, bad:0.8},
-  normal:{name:'Normal', start:{troops:100, food:60, water:60, supplies:15}, fog:true,  goals:2, bad:1},
-  hard:  {name:'Hard',   start:{troops:100, food:48, water:48, supplies:10}, fog:true,  goals:3, bad:1.4}
+  easy:  {name:'Easy',   start:{troops:100, food:80, water:80, supplies:20}, fog:false, goals:2, bad:0.8, resupply:{food:45, water:45, supplies:8}},
+  normal:{name:'Normal', start:{troops:100, food:60, water:60, supplies:15}, fog:true,  goals:2, bad:1, resupply:{food:35, water:35, supplies:6}},
+  hard:  {name:'Hard',   start:{troops:100, food:48, water:48, supplies:10}, fog:true,  goals:3, bad:1.4, resupply:{food:28, water:28, supplies:5}}
 };
 const BAD = ['mountain','desert','swamp','snow'];
 
@@ -150,7 +154,7 @@ const rnd = (a,b) => a + Math.random()*(b-a);
 const shuffle = a => a.map(v=>[Math.random(),v]).sort((x,y)=>x[0]-y[0]).map(x=>x[1]);
 function weighted(diff){
   const keys = Object.keys(T).filter(k=>T[k].w);
-  const w = k => T[k].w * (BAD.includes(k) ? DIFF[diff].bad : 1);
+  const w = k => T[k].w * (BAD.includes(k) ? DIFF[diff].bad * (1 + RAMP*(run.level-1)) : 1);
   let n = Math.random() * keys.reduce((s,k)=>s+w(k),0);
   for (const k of keys){ if ((n -= w(k)) < 0) return k; }
   return keys[0];
@@ -196,7 +200,9 @@ const store = {
   set(k,v){ try { localStorage.setItem('hexmarch-'+k, v); } catch(e){} }
 };
 let diff = DIFF[store.get('diff')] ? store.get('diff') : 'normal';
-let g; // the current game
+let g; // the current map
+let run = {level:1, bonus:0}; // the current run: which map you're on, and objective points so far
+let next = null; // what the end-screen button does
 
 const idx = (c,r) => r*COLS + c;
 function neighbours(i){
@@ -211,13 +217,19 @@ function reveal(i, radius){
   g.tiles[i].vis = true;
 }
 
-function newGame(){
+function newRun(){
+  run = {level:1, bonus:0};
+  newGame();
+}
+
+// Start a map. carry = the army's stats from the previous map; none means a fresh army.
+function newGame(carry){
   const D = DIFF[diff];
   // Make maps until one can be won (with a cap, so a very unlucky run still starts).
   let tries = 0;
   do {
     tries++;
-    g = {tiles:[], st:{...D.start}, over:false, moves:0, villages:0, swamped:false, wagon:-1, wagonGot:false};
+    g = {tiles:[], st:{...(carry || D.start)}, over:false, moves:0, villages:0, swamped:false, wagon:-1, wagonGot:false};
     for (let r=0;r<ROWS;r++) for (let c=0;c<COLS;c++){
       g.tiles.push({x:S*R3*(c + 0.5*(r&1)), y:S*1.5*r, type:weighted(diff), seen:false, vis:!D.fog});
     }
@@ -237,7 +249,7 @@ function newGame(){
   g.trail = [g.pos];
   reveal(g.pos, 1);
   document.getElementById('end').classList.remove('show');
-  log('Lead your army from the camp to the flag.', D.fog ? 'Fog hides the map. Tap a highlighted tile next to your army to march there.' : 'Tap a highlighted tile next to your army to march there.');
+  log(run.level === 1 ? `Map 1 of ${MAPS}. Lead your army across ${MAPS} maps. What's left of it carries on to the next map.` : `Map ${run.level} of ${MAPS}. Your army marches on, and the land grows harsher.`, D.fog ? 'Fog hides the map. Tap a highlighted tile next to your army to march there.' : 'Tap a highlighted tile next to your army to march there.');
   draw({});
 }
 
@@ -331,17 +343,38 @@ function check(){
 function end(won, why){
   g.over = true;
   g.tiles.forEach(t=>t.vis = true); // lift the fog so you can see what you missed
-  let html;
+  let html, title, label;
   if (won){
     const done = g.goals.filter(o=>o.state()==='ok').length;
-    const score = g.st.troops + g.st.supplies + done*BONUS;
-    const prev = +(store.get('best-'+diff) || 0);
-    if (score > prev) store.set('best-'+diff, score);
-    html = `<p>${g.st.troops} troops and ${g.st.supplies} supplies made it across in ${g.moves} moves.</p>
-      <p>Objectives completed: ${done} of ${g.goals.length} (+${done*BONUS})</p>
-      <div class="score">Score ${score}${score > prev ? ' · New best!' : ''}</div>`;
-  } else html = `<p>${why}</p><div class="score">No score</div>`;
-  document.getElementById('endT').textContent = won ? 'Victory!' : 'Defeat';
+    run.bonus += done*BONUS;
+    const army = `<p>${g.st.troops} troops, ${g.st.food} food, ${g.st.water} water and ${g.st.supplies} supplies made it across in ${g.moves} moves.</p>
+      <p>Objectives completed: ${done} of ${g.goals.length} (+${done*BONUS})</p>`;
+    if (run.level < MAPS){
+      // Map cleared: the army, as it is now, marches on to the next map.
+      const carry = {...g.st}, rs = DIFF[diff].resupply;
+      for (const k in rs) carry[k] += rs[k];
+      title = `Map ${run.level} cleared`;
+      html = army + `<p>A supply camp waits on the next map: ${fmt(rs)}.</p><div class="score">Objective points so far: ${run.bonus}</div>`;
+      label = `March on to map ${run.level + 1}`;
+      next = () => { run.level++; newGame(carry); };
+    } else {
+      const score = g.st.troops + g.st.supplies + run.bonus;
+      const prev = +(store.get('run-best-'+diff) || 0);
+      if (score > prev) store.set('run-best-'+diff, score);
+      title = 'Run complete!';
+      html = army + `<p>Final score: troops + supplies left, plus ${run.bonus} objective points from the whole run.</p>
+        <div class="score">Score ${score}${score > prev ? ' · New best!' : ''}</div>`;
+      label = 'New run';
+      next = newRun;
+    }
+  } else {
+    title = 'Defeat';
+    html = `<p>${why}</p><p>Your run ended on map ${run.level} of ${MAPS}.</p><div class="score">No score</div>`;
+    label = 'New run';
+    next = newRun;
+  }
+  document.getElementById('endT').textContent = title;
+  document.getElementById('again').textContent = label;
   document.getElementById('endP').innerHTML = html;
   document.getElementById('end').classList.add('show');
   draw({});
@@ -382,7 +415,7 @@ function draw(delta){
     return `<div class="stat"><span>${LABEL[k][0].toUpperCase()+LABEL[k].slice(1)}</span><b>${Math.max(0,g.st[k])}${tag}</b></div>`;
   }).join('');
   const c = costOf('grass');
-  document.getElementById('cost').textContent = `Move ${g.moves}. Each move costs ${c.food} food, ${c.water} water and ${c.supplies} supply (double on lakes, half food and water on hills).`;
+  document.getElementById('cost').textContent = `Map ${run.level} of ${MAPS}, move ${g.moves}. Each move costs ${c.food} food, ${c.water} water and ${c.supplies} supply (double on lakes, half food and water on hills).`;
 
   document.getElementById('goals').innerHTML = g.goals.map(o=>{
     const s = o.state();
@@ -391,8 +424,8 @@ function draw(delta){
 
   document.getElementById('diff').innerHTML = Object.keys(DIFF).map(k=>
     `<button type="button" data-d="${k}" aria-pressed="${k===diff}">${DIFF[k].name}</button>`).join('');
-  const best = store.get('best-'+diff);
-  document.getElementById('best').textContent = `Best score on ${DIFF[diff].name}: ${best || 'none yet'}`;
+  const best = store.get('run-best-'+diff);
+  document.getElementById('best').textContent = `Best run score on ${DIFF[diff].name}: ${best || 'none yet'}`;
 }
 
 document.getElementById('legend').innerHTML = Object.keys(T).map(k=>`<li>
@@ -406,11 +439,11 @@ svg.addEventListener('click', e=>{
 document.getElementById('diff').addEventListener('click', e=>{
   const b = e.target.closest('button');
   if (!b || b.dataset.d === diff) return;
-  diff = b.dataset.d; store.set('diff', diff); newGame();
+  diff = b.dataset.d; store.set('diff', diff); newRun();
 });
-document.getElementById('new').addEventListener('click', newGame);
-document.getElementById('again').addEventListener('click', newGame);
-newGame();
+document.getElementById('new').addEventListener('click', newRun);
+document.getElementById('again').addEventListener('click', () => next && next());
+newRun();
 }
 </script>
 </body>
