@@ -36,6 +36,7 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 svg{width:100%;height:auto;display:block;filter:drop-shadow(0 10px 18px rgba(0,0,0,.35))}
 .can{cursor:pointer}
 .ring{fill:none;stroke:#fff;stroke-width:3;stroke-dasharray:6 5;animation:march 1s linear infinite}
+.ring.sel{stroke:var(--acc);stroke-width:5;stroke-dasharray:none;animation:none}
 @keyframes march{to{stroke-dashoffset:-22}}
 #log{background:var(--card);border-radius:12px;padding:10px 14px;min-height:72px;margin-top:12px}
 #log p{margin:0}
@@ -54,6 +55,9 @@ svg{width:100%;height:auto;display:block;filter:drop-shadow(0 10px 18px rgba(0,0
 details{margin-top:16px;background:var(--card);border-radius:12px;padding:10px 14px}
 summary{cursor:pointer;font-weight:700;min-height:28px}
 details ul{margin:8px 0 4px;padding-left:20px}
+#peek{position:absolute;left:8px;right:8px;display:none;background:rgba(14,28,28,.93);border-radius:12px;padding:10px 14px;font-size:15px;line-height:1.4;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+#peek.show{display:block}#peek.top{top:8px}#peek.bottom{bottom:8px}
+#peek p{margin:0}#peek p+p{margin-top:3px}
 #end{position:absolute;inset:0;display:none;place-items:center;background:rgba(10,20,20,.78);border-radius:16px;text-align:center;padding:20px}
 #end.show{display:grid}
 #end h2{font-size:36px;line-height:1.05;margin-bottom:6px}
@@ -80,6 +84,7 @@ details ul{margin:8px 0 4px;padding-left:20px}
   <div>
     <div class="board">
       <svg id="map" role="img" aria-label="Hex map. Tap a highlighted tile next to your army to move."></svg>
+      <div id="peek" aria-live="polite"></div>
       <div id="end"><div><h2 id="endT"></h2><div id="endP"></div><button id="again" type="button">New run</button></div></div>
     </div>
     <div id="log"></div>
@@ -92,6 +97,7 @@ details ul{margin:8px 0 4px;padding-left:20px}
     <details>
       <summary>How to play</summary>
       <ul>
+        <li>Tap any tile to see what it does. Tap a highlighted tile once to preview the move, with your stats afterwards, and tap it again to march there. With a mouse, hover to preview and click to march.</li>
         <li>Each move, every 15 troops eat 1 food and drink 1 water (rounded up), and the army uses 1 supply.</li>
         <li>A tile's effect happens the first time you enter it. Visited tiles are dimmed and give nothing again.</li>
         <li>Crossing a lake doubles that move's food, water and supply costs. Marching onto hills halves the food and water cost.</li>
@@ -229,7 +235,7 @@ function newGame(carry){
   let tries = 0;
   do {
     tries++;
-    g = {tiles:[], st:{...(carry || D.start)}, over:false, moves:0, villages:0, swamped:false, wagon:-1, wagonGot:false};
+    g = {tiles:[], st:{...(carry || D.start)}, over:false, sel:-1, moves:0, villages:0, swamped:false, wagon:-1, wagonGot:false};
     for (let r=0;r<ROWS;r++) for (let c=0;c<COLS;c++){
       g.tiles.push({x:S*R3*(c + 0.5*(r&1)), y:S*1.5*r, type:weighted(diff), seen:false, vis:!D.fog});
     }
@@ -249,6 +255,7 @@ function newGame(carry){
   g.trail = [g.pos];
   reveal(g.pos, 1);
   document.getElementById('end').classList.remove('show');
+  hidePeek();
   log(run.level === 1 ? `Map 1 of ${MAPS}. Lead your army across ${MAPS} maps. What's left of it carries on to the next map.` : `Map ${run.level} of ${MAPS}. Your army marches on, and the land grows harsher.`, D.fog ? 'Fog hides the map. Tap a highlighted tile next to your army to march there.' : 'Tap a highlighted tile next to your army to march there.');
   draw({});
 }
@@ -379,25 +386,62 @@ function end(won, why){
   document.getElementById('end').classList.add('show');
   draw({});
 }
+let lastLog = ['', ''];
 function log(a, b){
+  lastLog = [a, b];
   document.getElementById('log').innerHTML = `<p>${a}</p><p>${b}</p>`;
 }
+const restoreLog = () => log(...lastLog);
+
+// Mouse users can hover to preview and click once to move; touch users tap to preview, then tap again to move.
+const HOVER = matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+// Describe a tile, and for a tile next to the army, what the move there would do.
+function preview(i){
+  const t = g.tiles[i], el = HOVER ? document.getElementById('log') : document.getElementById('peek');
+  if (!HOVER){
+    // Float the card over the half of the map away from the army, so it never hides the army or its moves.
+    const armyLow = Math.floor(g.pos / COLS) >= ROWS/2;
+    el.className = 'show ' + (armyLow ? 'top' : 'bottom');
+  }
+  if (!t.vis){ el.innerHTML = `<p><b>Unexplored</b></p><p>Move closer to see what's here.</p>`; return; }
+  const ty = T[t.type], wagon = i === g.wagon && !g.wagonGot;
+  if (i === g.pos){ el.innerHTML = `<p><b>${ty.name}:</b> your army is here.</p><p>Tap a highlighted tile next to it to plan a move.</p>`; return; }
+  const fresh = !t.seen && t.type !== 'exit';
+  let what = t.type === 'exit' ? 'Reach this to clear the map.' : fresh ? ty.txt + '.' : 'Already visited: no effect, just the marching cost.';
+  if (wagon) what += ` The lost wagon is here: ${fmt(WAGON_FX)}.`;
+  const lines = [`<b>${ty.name}:</b> ${what}`];
+  if (!g.over && neighbours(g.pos).includes(i)){
+    const fx = fresh ? {...ty.fx} : {};
+    if (wagon) for (const k in WAGON_FX) fx[k] = (fx[k]||0) + WAGON_FX[k];
+    const r = step(g.st, fx, t.type).st;
+    const after = ['troops','food','water','supplies'].map(k=>{
+      const d = r[k] - g.st[k];
+      return `${LABEL[k]} ${Math.max(0, r[k])}${d ? ` <span class="${d>0?'up':'down'}">(${d>0?'+':'−'}${Math.abs(d)})</span>` : ''}`;
+    }).join(', ');
+    lines.push(`After this move${t.type === 'forest' && fresh ? ' (if there\'s no ambush)' : ''}: ${after}.`);
+    const doom = r.troops <= 0 ? 'Your army would be wiped out.' : r.food < 0 ? 'You\'d run out of food.' : r.water < 0 ? 'You\'d run out of water.' : '';
+    lines.push(doom ? `<span class="down"><b>Warning:</b> ${doom}</span>` : (HOVER ? 'Click to march here.' : 'Tap again to march here.'));
+  } else if (!g.over) lines.push('Too far to reach this move.');
+  el.innerHTML = lines.map(l=>`<p>${l}</p>`).join('');
+}
+
+const hidePeek = () => { document.getElementById('peek').className = ''; };
 
 function draw(delta){
   const near = g.over ? [] : neighbours(g.pos);
   const hexes = g.tiles.map((t,i)=>{
     const ty = T[t.type], pts = corners(t.x,t.y,S);
-    if (!t.vis) return `<g><title>Unexplored</title><polygon points="${pts}" fill="#2c3d3f" stroke="#223132" stroke-width="2"/><g transform="translate(${t.x},${t.y}) scale(${K})" clip-path="url(#clip)">${FOG}</g></g>`;
+    if (!t.vis) return `<g class="fog" data-i="${i}"><polygon points="${pts}" fill="#2c3d3f" stroke="#223132" stroke-width="2"/><g transform="translate(${t.x},${t.y}) scale(${K})" clip-path="url(#clip)">${FOG}</g></g>`;
     const dim = t.seen && i !== g.pos && t.type !== 'camp';
     const wagon = i === g.wagon && !g.wagonGot ? `<g transform="translate(${t.x},${t.y}) scale(${K*0.9})">${WAGON}</g>` : '';
     return `<g class="hex${near.includes(i)?' can':''}" data-i="${i}" opacity="${dim?0.55:1}">
-      <title>${ty.name}: ${ty.txt}${wagon ? ' (lost wagon here)' : ''}</title>
       <polygon points="${pts}" fill="${ty.fill}"/>
       <g transform="translate(${t.x},${t.y}) scale(${K})" clip-path="url(#clip)">${t.decor}</g>
       <polygon points="${pts}" fill="none" stroke="${ty.dark}" stroke-width="2"/>${wagon}
     </g>`;
   }).join('');
-  const rings = near.map(i=>`<polygon class="ring" points="${corners(g.tiles[i].x,g.tiles[i].y,S-5)}" pointer-events="none"/>`).join('');
+  const rings = near.map(i=>`<polygon class="ring${i === g.sel ? ' sel' : ''}" points="${corners(g.tiles[i].x,g.tiles[i].y,S-5)}" pointer-events="none"/>`).join('');
   const path = g.trail.map(i=>`${g.tiles[i].x},${g.tiles[i].y}`).join(' ');
   const a = g.tiles[g.pos];
   const army = `<g transform="translate(${a.x},${a.y})" pointer-events="none">
@@ -433,9 +477,19 @@ document.getElementById('legend').innerHTML = Object.keys(T).map(k=>`<li>
   <div><b>${T[k].name}</b><small>${T[k].txt}</small></div></li>`).join('');
 
 svg.addEventListener('click', e=>{
-  const h = e.target.closest('.hex');
-  if (h) move(+h.dataset.i);
+  const h = e.target.closest('[data-i]');
+  if (!h || g.over) return;
+  const i = +h.dataset.i;
+  if (neighbours(g.pos).includes(i) && (HOVER || g.sel === i)){ g.sel = -1; hidePeek(); move(i); return; }
+  // First tap: select a reachable tile (or just inspect any other one) and show the preview.
+  g.sel = neighbours(g.pos).includes(i) ? i : -1;
+  draw({});
+  preview(i);
 });
+if (HOVER){
+  svg.addEventListener('mouseover', e=>{ const h = e.target.closest('[data-i]'); if (h && !g.over) preview(+h.dataset.i); });
+  svg.addEventListener('mouseleave', ()=>{ if (!g.over) restoreLog(); });
+}
 document.getElementById('diff').addEventListener('click', e=>{
   const b = e.target.closest('button');
   if (!b || b.dataset.d === diff) return;
