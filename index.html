@@ -22,7 +22,11 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 .seg{display:flex;background:var(--card);border-radius:999px;padding:3px}
 .seg button{background:transparent;color:var(--ink);padding:0 14px;min-height:40px}
 .seg button[aria-pressed=true]{background:var(--ink);color:#1b2f2e}
-#best{color:var(--soft);font-size:14px;width:100%;margin:-6px 0 0}
+.sub{width:100%;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-top:-6px}
+#best{color:var(--soft);font-size:14px;margin:0}
+.chip{font-size:14px;padding:0 14px;background:var(--card);color:var(--ink)}
+.chip[aria-pressed=true]{background:var(--ink);color:#1b2f2e}
+#peek{cursor:pointer}
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .stat{background:var(--card);border-radius:12px;padding:8px 12px}
 .stat b{display:block;font-size:clamp(24px,5vw,32px);line-height:1.1}
@@ -74,7 +78,7 @@ details ul{margin:8px 0 4px;padding-left:20px}
     <div class="seg" id="diff" role="group" aria-label="Difficulty"></div>
     <button id="new" type="button">New run</button>
   </div>
-  <p id="best"></p>
+  <div class="sub"><p id="best"></p><button id="quick" class="chip" type="button" aria-pressed="false" hidden>Quick move: off</button></div>
 </header>
 
 <div class="stats" id="stats"></div>
@@ -97,7 +101,7 @@ details ul{margin:8px 0 4px;padding-left:20px}
     <details>
       <summary>How to play</summary>
       <ul>
-        <li>Tap any tile to see what it does. Tap a highlighted tile once to preview the move, with your stats afterwards, and tap it again to march there. With a mouse, hover to preview and click to march.</li>
+        <li>Tap any tile to see what it does. Tap a highlighted tile once to preview the move, with your stats afterwards, and tap it again to march there. Tap the preview card to close it; it also closes by itself after 12 seconds. Turn on Quick move to march with a single tap. With a mouse, hover to preview and click to march.</li>
         <li>Each move, every 15 troops eat 1 food and drink 1 water (rounded up), and the army uses 1 supply.</li>
         <li>A tile's effect happens the first time you enter it. Visited tiles are dimmed and give nothing again.</li>
         <li>Crossing a lake doubles that move's food, water and supply costs. Marching onto hills halves the food and water cost.</li>
@@ -206,6 +210,7 @@ const store = {
   set(k,v){ try { localStorage.setItem('hexmarch-'+k, v); } catch(e){} }
 };
 let diff = DIFF[store.get('diff')] ? store.get('diff') : 'normal';
+let quick = store.get('quick') === '1'; // touch screens: one tap marches instead of previewing first
 let g; // the current map
 let run = {level:1, bonus:0}; // the current run: which map you're on, and objective points so far
 let next = null; // what the end-screen button does
@@ -403,6 +408,7 @@ function preview(i){
     // Float the card over the half of the map away from the army, so it never hides the army or its moves.
     const armyLow = Math.floor(g.pos / COLS) >= ROWS/2;
     el.className = 'show ' + (armyLow ? 'top' : 'bottom');
+    clearTimeout(peekTimer); peekTimer = setTimeout(dismissPeek, 12000);
   }
   if (!t.vis){ el.innerHTML = `<p><b>Unexplored</b></p><p>Move closer to see what's here.</p>`; return; }
   const ty = T[t.type], wagon = i === g.wagon && !g.wagonGot;
@@ -426,9 +432,16 @@ function preview(i){
   el.innerHTML = lines.map(l=>`<p>${l}</p>`).join('');
 }
 
-const hidePeek = () => { document.getElementById('peek').className = ''; };
+let peekTimer = 0, lastDelta = {};
+const hidePeek = () => { clearTimeout(peekTimer); document.getElementById('peek').className = ''; };
+// Closing the card (tapped, or timed out) also deselects the tile, so nothing gets marched to unseen.
+function dismissPeek(){
+  hidePeek();
+  if (g.sel !== -1){ g.sel = -1; draw(); }
+}
 
 function draw(delta){
+  if (delta === undefined) delta = lastDelta; else lastDelta = delta;
   const near = g.over ? [] : neighbours(g.pos);
   const hexes = g.tiles.map((t,i)=>{
     const ty = T[t.type], pts = corners(t.x,t.y,S);
@@ -480,10 +493,10 @@ svg.addEventListener('click', e=>{
   const h = e.target.closest('[data-i]');
   if (!h || g.over) return;
   const i = +h.dataset.i;
-  if (neighbours(g.pos).includes(i) && (HOVER || g.sel === i)){ g.sel = -1; hidePeek(); move(i); return; }
+  if (neighbours(g.pos).includes(i) && (HOVER || quick || g.sel === i)){ g.sel = -1; hidePeek(); move(i); return; }
   // First tap: select a reachable tile (or just inspect any other one) and show the preview.
   g.sel = neighbours(g.pos).includes(i) ? i : -1;
-  draw({});
+  draw();
   preview(i);
 });
 if (HOVER){
@@ -496,6 +509,11 @@ document.getElementById('diff').addEventListener('click', e=>{
   diff = b.dataset.d; store.set('diff', diff); newRun();
 });
 document.getElementById('new').addEventListener('click', newRun);
+document.getElementById('peek').addEventListener('click', dismissPeek);
+const qb = document.getElementById('quick');
+const showQuick = () => { qb.setAttribute('aria-pressed', quick); qb.textContent = `Quick move: ${quick ? 'on' : 'off'}`; };
+if (!HOVER){ qb.hidden = false; showQuick(); }
+qb.addEventListener('click', ()=>{ quick = !quick; store.set('quick', quick ? '1' : '0'); showQuick(); dismissPeek(); });
 document.getElementById('again').addEventListener('click', () => next && next());
 newRun();
 }
