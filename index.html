@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hex march</title>
+<meta name="claude:search" content="A turn-based hex map strategy game. Lead an army across a random map of hexagonal terrain tiles from a camp to an exit flag, one neighbouring tile at a time, through fog of war. Each terrain adds or removes troops, food, water or supplies, a bigger army eats more, and each map has objectives for bonus points. Three difficulty levels and a best score, in an illustrated board-game style.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#1f3a3d,#12201f);--card:light-dark(#2a4a4d,#1b2f2e);--ink:#f2efe6;--soft:light-dark(#b9cfc9,#9db3ad);--acc:#ffb347;--bad:#ff7b6b;--good:#9be07a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:16px/1.5 "Alegreya Sans",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1000px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:clamp(32px,6vw,44px);line-height:1.05;margin:0;font-weight:800}
+h2{font-size:20px;margin:0 0 8px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:14px}
+.ctrls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{font:inherit;font-weight:700;font-size:16px;min-height:44px;padding:0 22px;border:0;border-radius:999px;background:var(--acc);color:#2a1a00;cursor:pointer}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.seg{display:flex;background:var(--card);border-radius:999px;padding:3px}
+.seg button{background:transparent;color:var(--ink);padding:0 14px;min-height:40px}
+.seg button[aria-pressed=true]{background:var(--ink);color:#1b2f2e}
+#best{color:var(--soft);font-size:14px;width:100%;margin:-6px 0 0}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.stat{background:var(--card);border-radius:12px;padding:8px 12px}
+.stat b{display:block;font-size:clamp(24px,5vw,32px);line-height:1.1}
+.stat span{color:var(--soft);font-size:14px}
+.stat i{font-style:normal;font-size:14px;font-weight:700;margin-left:4px}
+.up{color:var(--good)}.down{color:var(--bad)}
+.cost{color:var(--soft);font-size:14px;margin:6px 2px 0}
+.layout{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:20px;margin-top:12px;align-items:start}
+@media(max-width:760px){.layout{grid-template-columns:minmax(0,1fr)}}
+.board{position:relative}
+svg{width:100%;height:auto;display:block;filter:drop-shadow(0 10px 18px rgba(0,0,0,.35))}
+.can{cursor:pointer}
+.ring{fill:none;stroke:#fff;stroke-width:3;stroke-dasharray:6 5;animation:march 1s linear infinite}
+@keyframes march{to{stroke-dashoffset:-22}}
+#log{background:var(--card);border-radius:12px;padding:10px 14px;min-height:72px;margin-top:12px}
+#log p{margin:0}
+#log p+p{color:var(--soft);font-size:14px;margin-top:2px}
+.goals{list-style:none;margin:0 0 18px;padding:0;display:grid;gap:6px}
+.goals li{display:flex;gap:10px;align-items:baseline;background:var(--card);border-radius:10px;padding:8px 12px}
+.goals .mk{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:14px;background:rgba(255,255,255,.12);align-self:center}
+.goals .ok .mk{background:var(--good);color:#17300c}
+.goals .fail .mk{background:var(--bad);color:#3a0d07}
+.goals .fail span{text-decoration:line-through;color:var(--soft)}
+.goals small{color:var(--soft);margin-left:auto;white-space:nowrap}
+.legend{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.legend li{display:flex;gap:10px;align-items:center}
+.legend svg{width:26px;flex:none;filter:none}
+.legend small{color:var(--soft);display:block;line-height:1.3}
+details{margin-top:16px;background:var(--card);border-radius:12px;padding:10px 14px}
+summary{cursor:pointer;font-weight:700;min-height:28px}
+details ul{margin:8px 0 4px;padding-left:20px}
+#end{position:absolute;inset:0;display:none;place-items:center;background:rgba(10,20,20,.78);border-radius:16px;text-align:center;padding:20px}
+#end.show{display:grid}
+#end h2{font-size:36px;line-height:1.05;margin-bottom:6px}
+#end p{margin:0 0 6px;color:var(--soft)}
+#end .score{font-size:28px;font-weight:800;color:var(--ink);margin:10px 0 16px}
+@media(prefers-reduced-motion:reduce){.ring{animation:none}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Hex march</h1>
+  <div class="ctrls">
+    <div class="seg" id="diff" role="group" aria-label="Difficulty"></div>
+    <button id="new" type="button">New map</button>
+  </div>
+  <p id="best"></p>
+</header>
+
+<div class="stats" id="stats"></div>
+<p class="cost" id="cost"></p>
+
+<div class="layout">
+  <div>
+    <div class="board">
+      <svg id="map" role="img" aria-label="Hex map. Tap a highlighted tile next to your army to move."></svg>
+      <div id="end"><div><h2 id="endT"></h2><div id="endP"></div><button id="again" type="button">Play again</button></div></div>
+    </div>
+    <div id="log"></div>
+  </div>
+  <aside>
+    <h2>Objectives</h2>
+    <ul class="goals" id="goals"></ul>
+    <h2>Terrain</h2>
+    <ul class="legend" id="legend"></ul>
+    <details>
+      <summary>How to play</summary>
+      <ul>
+        <li>Each move, every 15 troops eat 1 food and drink 1 water (rounded up), and the army uses 1 supply.</li>
+        <li>A tile's effect happens the first time you enter it. Visited tiles are dimmed and give nothing again.</li>
+        <li>Crossing a lake doubles that move's food, water and supply costs. Marching onto hills halves the food and water cost.</li>
+        <li>With no supplies left, 10% of your troops desert each move.</li>
+        <li>On Normal and Hard, fog hides the map. You see the tiles around everywhere you've been, and from mountains you see two tiles out.</li>
+        <li>You lose if food or water runs out, or your troops reach zero.</li>
+        <li>Every map has at least one winning route, though forest ambushes can still go against you.</li>
+        <li>Reach the flag to win. Score: troops + supplies left, plus 25 for each objective completed.</li>
+      </ul>
+    </details>
+  </aside>
+</div>
+</main>
+<script>
+{
+const S = 40, R3 = Math.sqrt(3), K = S/62, COLS = 6, ROWS = 7, BONUS = 25;
+
+// Difficulty: starting stock, fog, number of objectives, and how much bad terrain there is.
+const DIFF = {
+  easy:  {name:'Easy',   start:{troops:100, food:80, water:80, supplies:20}, fog:false, goals:2, bad:0.8},
+  normal:{name:'Normal', start:{troops:100, food:60, water:60, supplies:15}, fog:true,  goals:2, bad:1},
+  hard:  {name:'Hard',   start:{troops:100, food:48, water:48, supplies:10}, fog:true,  goals:3, bad:1.4}
+};
+const BAD = ['mountain','desert','swamp','snow'];
+
+// Terrain: colours, how often it appears, and what entering it does.
+const T = {
+  grass:   {name:'Grassland', fill:'#8cc152', dark:'#6fa13a', w:16, fx:{food:15}, txt:'+15 food'},
+  forest:  {name:'Forest',    fill:'#3e8e41', dark:'#22602a', w:14, fx:{supplies:10}, txt:'+10 supplies, 25% chance of ambush (−10 troops)'},
+  village: {name:'Village',   fill:'#c9a77c', dark:'#9c7d55', w:6,  fx:{troops:15}, txt:'+15 troops (but more mouths to feed)'},
+  hills:   {name:'Hills',     fill:'#b5a35a', dark:'#8e7f3f', w:8,  fx:{}, txt:'Easy going: half food and water cost to march onto'},
+  water:   {name:'Lake',      fill:'#3a8fd9', dark:'#2369a8', w:9,  fx:{water:20}, txt:'+20 water, but double costs to cross'},
+  mountain:{name:'Mountains', fill:'#8d8a86', dark:'#5f5c58', w:9,  fx:{supplies:-4}, txt:'−4 supplies, but you see 2 tiles further'},
+  desert:  {name:'Desert',    fill:'#e8c872', dark:'#c9a54c', w:9,  fx:{water:-10}, txt:'−10 water'},
+  swamp:   {name:'Swamp',     fill:'#5f7a4a', dark:'#3f5532', w:8,  fx:{troops:-8}, txt:'−8 troops (sickness)'},
+  snow:    {name:'Tundra',    fill:'#e6eef2', dark:'#b7c7cf', w:7,  fx:{food:-8}, txt:'−8 food'},
+  camp:    {name:'Camp',      fill:'#a8c686', dark:'#7d9b5c', w:0,  fx:{}, txt:'Your starting point'},
+  exit:    {name:'Exit',      fill:'#f4d35e', dark:'#c9a634', w:0,  fx:{}, txt:'Reach this to win'}
+};
+const WAGON_FX = {supplies:10, food:10};
+const LABEL = {troops:'troops', food:'food', water:'water', supplies:'supplies'};
+
+// Objectives. state(): 'ok' = met right now, 'fail' = can no longer be met, '' = not yet.
+const GOALS = [
+  {id:'food',    txt:'Arrive with 40+ food',     state:()=>g.st.food>=40?'ok':'',        prog:()=>`${Math.max(0,g.st.food)}/40`},
+  {id:'water',   txt:'Arrive with 30+ water',    state:()=>g.st.water>=30?'ok':'',       prog:()=>`${Math.max(0,g.st.water)}/30`},
+  {id:'sup',     txt:'Arrive with 25+ supplies', state:()=>g.st.supplies>=25?'ok':'',    prog:()=>`${g.st.supplies}/25`},
+  {id:'troops',  txt:'Arrive with 110+ troops',  state:()=>g.st.troops>=110?'ok':'',     prog:()=>`${g.st.troops}/110`},
+  {id:'village', txt:'Visit 2 villages',         state:()=>g.villages>=2?'ok':'',        prog:()=>`${g.villages}/2`, can:()=>g.tiles.filter(t=>t.type==='village').length>=2},
+  {id:'swamp',   txt:'Never enter a swamp or desert', state:()=>g.swamped?'fail':'ok',        prog:()=>''},
+  {id:'fast',    txt:'Reach the flag in 7 moves or fewer', state:()=>g.moves>7?'fail':(g.pos===g.exit?'ok':''), prog:()=>`${g.moves}/7 moves`},
+  {id:'wagon',   txt:'Recover the lost supply wagon (it\'s hidden somewhere)', state:()=>g.wagonGot?'ok':'', prog:()=>''}
+];
+
+const rnd = (a,b) => a + Math.random()*(b-a);
+const shuffle = a => a.map(v=>[Math.random(),v]).sort((x,y)=>x[0]-y[0]).map(x=>x[1]);
+function weighted(diff){
+  const keys = Object.keys(T).filter(k=>T[k].w);
+  const w = k => T[k].w * (BAD.includes(k) ? DIFF[diff].bad : 1);
+  let n = Math.random() * keys.reduce((s,k)=>s+w(k),0);
+  for (const k of keys){ if ((n -= w(k)) < 0) return k; }
+  return keys[0];
+}
+function corners(cx, cy, s){
+  const p = [];
+  for (let i=0;i<6;i++){ const a = Math.PI/180*(60*i-30); p.push((cx+s*Math.cos(a)).toFixed(1)+','+(cy+s*Math.sin(a)).toFixed(1)); }
+  return p.join(' ');
+}
+// Decorations are drawn around (0,0) at a 62px hex, then scaled to the board.
+function spots(n){
+  const out = [];
+  for (let i=0;i<n;i++){ const a = rnd(0,Math.PI*2), d = Math.sqrt(Math.random())*62*0.6; out.push([Math.cos(a)*d, Math.sin(a)*d]); }
+  return out.sort((p,q)=>p[1]-q[1]);
+}
+const DECOR = {
+  grass:()=>spots(8).map(([a,b])=>`<path d="M${a-3},${b} l3,-6 l3,6" stroke="#5d8f2c" stroke-width="2" fill="none"/>`).join(''),
+  forest:()=>spots(7).map(([a,b])=>`<rect x="${a-1.5}" y="${b}" width="3" height="5" fill="#5a3a1e"/><path d="M${a},${b-16} l9,16 h-18z" fill="#1f5a26"/><path d="M${a},${b-16} l9,16 h-9z" fill="#174a1e"/>`).join(''),
+  village:()=>spots(4).map(([a,b])=>`<rect x="${a-8}" y="${b-8}" width="16" height="10" fill="#f3e6cf"/><path d="M${a-11},${b-7} L${a},${b-17} L${a+11},${b-7}z" fill="#a8432f"/><rect x="${a-2}" y="${b-4}" width="4" height="6" fill="#6b4a2b"/>`).join(''),
+  hills:()=>spots(4).map(([a,b])=>`<path d="M${a-16},${b} q16,-20 32,0z" fill="#9c8b45"/>`).join(''),
+  water:()=>spots(5).map(([a,b])=>`<path d="M${a-10},${b} q5,-5 10,0 t10,0" stroke="#bfe0ff" stroke-width="2.5" fill="none" stroke-linecap="round"/>`).join(''),
+  mountain:()=>spots(3).map(([a,b])=>{const h=rnd(22,32);return `<path d="M${a-18},${b} L${a},${b-h} L${a+18},${b}z" fill="#6e6a66"/><path d="M${a},${b-h} L${a+18},${b} L${a+4},${b}z" fill="#55524f"/><path d="M${a},${b-h} l-6,${h*.3} l3,-2 l3,3 l3,-3 l3,2z" fill="#fff"/>`}).join(''),
+  desert:()=>spots(4).map(([a,b])=>Math.random()<.3
+    ? `<path d="M${a},${b} v-14 M${a},${b-8} h-5 v-4 M${a},${b-6} h5 v-5" stroke="#4f7d32" stroke-width="3" fill="none" stroke-linecap="round"/>`
+    : `<path d="M${a-14},${b} q8,-8 14,-3 q6,-4 14,3" stroke="#b98f35" stroke-width="2.5" fill="none"/>`).join(''),
+  swamp:()=>spots(6).map(([a,b],i)=>i%2
+    ? `<ellipse cx="${a}" cy="${b}" rx="9" ry="4" fill="#4a6f7a"/>`
+    : `<path d="M${a},${b} v-12 M${a-4},${b} l-2,-9 M${a+4},${b} l2,-9" stroke="#2f4224" stroke-width="2"/><ellipse cx="${a}" cy="${b-13}" rx="1.8" ry="3.5" fill="#6b4a2b"/>`).join(''),
+  snow:()=>spots(9).map(([a,b])=>`<circle cx="${a}" cy="${b}" r="${rnd(2,3.5).toFixed(1)}" fill="#fff"/>`).join(''),
+  camp:()=>[[-14,8],[14,8],[0,-10]].map(([a,b])=>`<path d="M${a-12},${b+8} L${a},${b-10} L${a+12},${b+8}z" fill="#f1ead8"/><path d="M${a},${b-10} L${a+12},${b+8} L${a+3},${b+8}z" fill="#cfc4a8"/>`).join(''),
+  exit:()=>`<rect x="-3" y="-30" width="5" height="52" fill="#5a3a1e"/><path d="M2,-30 h30 l-8,10 l8,10 h-30z" fill="#d7263d"/><ellipse cx="0" cy="22" rx="16" ry="5" fill="rgba(0,0,0,.2)"/>`
+};
+const WAGON = `<g><rect x="-20" y="-14" width="40" height="18" rx="2" fill="#8a5a2b" stroke="#3b2410" stroke-width="2"/><path d="M-18,-14 q18,-22 36,0" fill="#f1ead8" stroke="#3b2410" stroke-width="2"/><circle cx="-11" cy="8" r="7" fill="#3b2410"/><circle cx="11" cy="8" r="7" fill="#3b2410"/><circle cx="-11" cy="8" r="2.5" fill="#c9a77c"/><circle cx="11" cy="8" r="2.5" fill="#c9a77c"/></g>`;
+const FOG = `<circle cx="-14" cy="-6" r="13" fill="#3d5052"/><circle cx="6" cy="-12" r="15" fill="#3d5052"/><circle cx="16" cy="6" r="12" fill="#3d5052"/><circle cx="-4" cy="10" r="13" fill="#3d5052"/>`;
+
+const svg = document.getElementById('map');
+const W = S*R3*(COLS+0.5), H = S*(1.5*(ROWS-1)+2);
+svg.setAttribute('viewBox', `${-S*R3/2-4} ${-S-4} ${W+8} ${H+8}`);
+
+// Best scores and difficulty choice are kept in this browser only.
+const store = {
+  get(k){ try { return localStorage.getItem('hexmarch-'+k); } catch(e){ return null; } },
+  set(k,v){ try { localStorage.setItem('hexmarch-'+k, v); } catch(e){} }
+};
+let diff = DIFF[store.get('diff')] ? store.get('diff') : 'normal';
+let g; // the current game
+
+const idx = (c,r) => r*COLS + c;
+function neighbours(i){
+  const c = i % COLS, r = Math.floor(i / COLS);
+  const d = r & 1 ? [[1,0],[1,-1],[0,-1],[-1,0],[0,1],[1,1]] : [[1,0],[0,-1],[-1,-1],[-1,0],[-1,1],[0,1]];
+  return d.map(([dc,dr])=>[c+dc, r+dr]).filter(([a,b])=>a>=0&&a<COLS&&b>=0&&b<ROWS).map(([a,b])=>idx(a,b));
+}
+function reveal(i, radius){
+  let ring = [i];
+  for (let n=0;n<radius;n++) ring = ring.flatMap(neighbours);
+  ring.forEach(j=>g.tiles[j].vis = true);
+  g.tiles[i].vis = true;
+}
+
+function newGame(){
+  const D = DIFF[diff];
+  // Make maps until one can be won (with a cap, so a very unlucky run still starts).
+  let tries = 0;
+  do {
+    tries++;
+    g = {tiles:[], st:{...D.start}, over:false, moves:0, villages:0, swamped:false, wagon:-1, wagonGot:false};
+    for (let r=0;r<ROWS;r++) for (let c=0;c<COLS;c++){
+      g.tiles.push({x:S*R3*(c + 0.5*(r&1)), y:S*1.5*r, type:weighted(diff), seen:false, vis:!D.fog});
+    }
+    g.pos = idx(1 + Math.floor(Math.random()*(COLS-2)), ROWS-1);
+    g.exit = idx(1 + Math.floor(Math.random()*(COLS-2)), 0);
+    g.tiles[g.pos].type = 'camp'; g.tiles[g.pos].seen = true;
+    g.tiles[g.exit].type = 'exit'; g.tiles[g.exit].vis = true;
+    g.goals = shuffle(GOALS.filter(o=>!o.can || o.can())).slice(0, D.goals);
+    if (g.goals.some(o=>o.id==='wagon')){
+      // Hide the wagon on an ordinary tile in the middle rows.
+      const spotsOk = g.tiles.map((t,i)=>i).filter(i=>{const r=Math.floor(i/COLS); return r>=1 && r<=ROWS-3;});
+      g.wagon = spotsOk[Math.floor(Math.random()*spotsOk.length)];
+    }
+  } while (tries < 50 && !winnable(g.tiles, g.pos, g.exit, g.wagon, g.st));
+  svg.dataset.tries = tries;
+  g.tiles.forEach(t=>t.decor = DECOR[t.type]());
+  g.trail = [g.pos];
+  reveal(g.pos, 1);
+  document.getElementById('end').classList.remove('show');
+  log('Lead your army from the camp to the flag.', D.fog ? 'Fog hides the map. Tap a highlighted tile next to your army to march there.' : 'Tap a highlighted tile next to your army to march there.');
+  draw({});
+}
+
+function costOf(type, st = g.st){
+  const m = type === 'water' ? 2 : 1, eat = Math.ceil(st.troops/15);
+  const f = type === 'hills' ? Math.ceil(eat/2) : eat*m;
+  return {food:f, water:f, supplies:m};
+}
+// One move's rules, shared by the game and the map checker: apply the tile's effect, then pay the marching cost.
+function step(st0, fx, type){
+  const st = {...st0};
+  for (const k in fx) st[k] += fx[k];
+  const cost = costOf(type, st);
+  st.food -= cost.food; st.water -= cost.water; st.supplies -= cost.supplies;
+  let gone = 0;
+  if (st.supplies < 0){ st.supplies = 0; gone = Math.max(1, Math.ceil(st.troops*0.1)); st.troops -= gone; }
+  st.troops = Math.max(0, st.troops);
+  return {st, cost, gone};
+}
+const dead = st => st.troops <= 0 || st.food < 0 || st.water < 0;
+
+// Map checker: searches routes from camp to flag (each tile entered once, no ambushes).
+// Gives up after a fixed amount of searching, which counts as "not winnable".
+function winnable(tiles, from, to, wagon, start){
+  const N = tiles.length, dist = new Array(N).fill(99), q = [to];
+  dist[to] = 0;
+  while (q.length){ const i = q.shift(); for (const n of neighbours(i)) if (dist[n] === 99){ dist[n] = dist[i]+1; q.push(n); } }
+  const used = new Uint8Array(N);
+  let budget = 200000;
+  function dfs(pos, st){
+    if (--budget < 0) return false;
+    for (const n of neighbours(pos).sort((a,b)=>dist[a]-dist[b])){
+      if (used[n]) continue;
+      const fx = n === to ? {} : {...T[tiles[n].type].fx};
+      if (n === wagon) for (const k in WAGON_FX) fx[k] = (fx[k]||0) + WAGON_FX[k];
+      const r = step(st, fx, tiles[n].type).st;
+      if (dead(r)) continue;
+      if (n === to) return true;
+      used[n] = 1;
+      if (dfs(n, r)) return true;
+      used[n] = 0;
+    }
+    return false;
+  }
+  used[from] = 1;
+  return dfs(from, start);
+}
+const fmt = fx => Object.entries(fx).map(([k,v])=>`${v>0?'+':'−'}${Math.abs(v)} ${LABEL[k]}`).join(', ');
+
+function move(i){
+  if (g.over || !neighbours(g.pos).includes(i)) return;
+  const t = g.tiles[i], st = g.st, before = {...st}, lines = [];
+  // Tile effect, only on the first visit.
+  if (!t.seen && t.type !== 'exit'){
+    const fx = {...T[t.type].fx};
+    let pre = '';
+    if (t.type === 'forest' && Math.random() < .25){ fx.troops = -10; pre = 'Ambush! '; }
+    for (const k in fx) st[k] += fx[k];
+    lines.push(pre + T[t.type].name + ': ' + (fmt(fx) || 'nothing here'));
+    if (t.type === 'village') g.villages++;
+    if (t.type === 'swamp' || t.type === 'desert') g.swamped = true;
+  } else lines.push(T[t.type].name + ': ' + (t.type === 'exit' ? 'you made it' : 'already visited'));
+  if (i === g.wagon && !g.wagonGot){
+    g.wagonGot = true;
+    for (const k in WAGON_FX) st[k] += WAGON_FX[k];
+    lines[0] += `. Found the lost wagon: ${fmt(WAGON_FX)}!`;
+  }
+  // Marching costs (the effect above is already applied, so step() gets no extra effect).
+  const {st: after, cost, gone} = step(st, {}, t.type);
+  Object.assign(st, after);
+  let march = `Marching cost −${cost.food} food, −${cost.water} water, −${cost.supplies} supplies.`;
+  if (gone) march += ` Out of supplies: ${gone} troops deserted.`;
+  t.seen = true; g.pos = i; g.trail.push(i); g.moves++;
+  reveal(i, t.type === 'mountain' ? 2 : 1);
+  if (t.type === 'mountain' && DIFF[diff].fog) march += ' From the peaks you can see further.';
+  log(lines[0], march);
+  const delta = {}; for (const k in st) delta[k] = st[k] - before[k];
+  draw(delta);
+  check();
+}
+
+function check(){
+  const st = g.st;
+  let why = '';
+  if (st.troops <= 0) why = 'Your army is gone.';
+  else if (st.food < 0) why = 'Your army ran out of food.';
+  else if (st.water < 0) why = 'Your army ran out of water.';
+  if (why) return end(false, why);
+  if (g.pos === g.exit) end(true);
+}
+function end(won, why){
+  g.over = true;
+  g.tiles.forEach(t=>t.vis = true); // lift the fog so you can see what you missed
+  let html;
+  if (won){
+    const done = g.goals.filter(o=>o.state()==='ok').length;
+    const score = g.st.troops + g.st.supplies + done*BONUS;
+    const prev = +(store.get('best-'+diff) || 0);
+    if (score > prev) store.set('best-'+diff, score);
+    html = `<p>${g.st.troops} troops and ${g.st.supplies} supplies made it across in ${g.moves} moves.</p>
+      <p>Objectives completed: ${done} of ${g.goals.length} (+${done*BONUS})</p>
+      <div class="score">Score ${score}${score > prev ? ' · New best!' : ''}</div>`;
+  } else html = `<p>${why}</p><div class="score">No score</div>`;
+  document.getElementById('endT').textContent = won ? 'Victory!' : 'Defeat';
+  document.getElementById('endP').innerHTML = html;
+  document.getElementById('end').classList.add('show');
+  draw({});
+}
+function log(a, b){
+  document.getElementById('log').innerHTML = `<p>${a}</p><p>${b}</p>`;
+}
+
+function draw(delta){
+  const near = g.over ? [] : neighbours(g.pos);
+  const hexes = g.tiles.map((t,i)=>{
+    const ty = T[t.type], pts = corners(t.x,t.y,S);
+    if (!t.vis) return `<g><title>Unexplored</title><polygon points="${pts}" fill="#2c3d3f" stroke="#223132" stroke-width="2"/><g transform="translate(${t.x},${t.y}) scale(${K})" clip-path="url(#clip)">${FOG}</g></g>`;
+    const dim = t.seen && i !== g.pos && t.type !== 'camp';
+    const wagon = i === g.wagon && !g.wagonGot ? `<g transform="translate(${t.x},${t.y}) scale(${K*0.9})">${WAGON}</g>` : '';
+    return `<g class="hex${near.includes(i)?' can':''}" data-i="${i}" opacity="${dim?0.55:1}">
+      <title>${ty.name}: ${ty.txt}${wagon ? ' (lost wagon here)' : ''}</title>
+      <polygon points="${pts}" fill="${ty.fill}"/>
+      <g transform="translate(${t.x},${t.y}) scale(${K})" clip-path="url(#clip)">${t.decor}</g>
+      <polygon points="${pts}" fill="none" stroke="${ty.dark}" stroke-width="2"/>${wagon}
+    </g>`;
+  }).join('');
+  const rings = near.map(i=>`<polygon class="ring" points="${corners(g.tiles[i].x,g.tiles[i].y,S-5)}" pointer-events="none"/>`).join('');
+  const path = g.trail.map(i=>`${g.tiles[i].x},${g.tiles[i].y}`).join(' ');
+  const a = g.tiles[g.pos];
+  const army = `<g transform="translate(${a.x},${a.y})" pointer-events="none">
+      <circle r="17" fill="#1b2f2e" stroke="#fff" stroke-width="2.5"/>
+      <rect x="-1.5" y="-12" width="3" height="22" fill="#fff"/>
+      <path d="M1.5,-12 h11 l-3,4 l3,4 h-11z" fill="#ffb347"/>
+    </g>`;
+  svg.innerHTML = `<defs><clipPath id="clip"><polygon points="${corners(0,0,62)}"/></clipPath></defs>${hexes}
+    <polyline points="${path}" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="2 6" stroke-linecap="round" pointer-events="none" opacity=".9"/>
+    ${rings}${army}`;
+
+  document.getElementById('stats').innerHTML = ['troops','food','water','supplies'].map(k=>{
+    const d = delta[k];
+    const tag = d ? `<i class="${d>0?'up':'down'}">${d>0?'+':'−'}${Math.abs(d)}</i>` : '';
+    return `<div class="stat"><span>${LABEL[k][0].toUpperCase()+LABEL[k].slice(1)}</span><b>${Math.max(0,g.st[k])}${tag}</b></div>`;
+  }).join('');
+  const c = costOf('grass');
+  document.getElementById('cost').textContent = `Move ${g.moves}. Each move costs ${c.food} food, ${c.water} water and ${c.supplies} supply (double on lakes, half food and water on hills).`;
+
+  document.getElementById('goals').innerHTML = g.goals.map(o=>{
+    const s = o.state();
+    return `<li class="${s}"><b class="mk">${s==='ok'?'✓':s==='fail'?'✕':''}</b><span>${o.txt}</span><small>${o.prog()}</small></li>`;
+  }).join('');
+
+  document.getElementById('diff').innerHTML = Object.keys(DIFF).map(k=>
+    `<button type="button" data-d="${k}" aria-pressed="${k===diff}">${DIFF[k].name}</button>`).join('');
+  const best = store.get('best-'+diff);
+  document.getElementById('best').textContent = `Best score on ${DIFF[diff].name}: ${best || 'none yet'}`;
+}
+
+document.getElementById('legend').innerHTML = Object.keys(T).map(k=>`<li>
+  <svg viewBox="-22 -22 44 44"><polygon points="${corners(0,0,20)}" fill="${T[k].fill}" stroke="${T[k].dark}" stroke-width="2"/></svg>
+  <div><b>${T[k].name}</b><small>${T[k].txt}</small></div></li>`).join('');
+
+svg.addEventListener('click', e=>{
+  const h = e.target.closest('.hex');
+  if (h) move(+h.dataset.i);
+});
+document.getElementById('diff').addEventListener('click', e=>{
+  const b = e.target.closest('button');
+  if (!b || b.dataset.d === diff) return;
+  diff = b.dataset.d; store.set('diff', diff); newGame();
+});
+document.getElementById('new').addEventListener('click', newGame);
+document.getElementById('again').addEventListener('click', newGame);
+newGame();
+}
+</script>
+</body>
+</html>
