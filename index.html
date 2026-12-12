@@ -64,6 +64,11 @@ details ul{margin:8px 0 4px;padding-left:20px}
 #peek p{margin:0}#peek p+p{margin-top:3px}
 #end{position:absolute;inset:0;display:none;place-items:center;background:rgba(10,20,20,.78);border-radius:16px;text-align:center;padding:20px}
 #end.show{display:flex}
+#ev{position:absolute;inset:0;display:none;background:rgba(10,20,20,.8);border-radius:16px;text-align:center;padding:20px;overflow-y:auto}
+#ev.show{display:flex}#ev>div{margin:auto;width:100%}
+#ev h2{font-size:30px;line-height:1.05;margin-bottom:6px}#ev p{margin:0 0 12px;color:var(--soft)}
+.perk:disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:600px){#ev{padding:10px 12px}#ev h2{font-size:24px}#ev p{font-size:14px;margin-bottom:8px}}
 #end>div{margin:auto;width:100%}
 #end h2{font-size:36px;line-height:1.05;margin-bottom:6px}
 #end p{margin:0 0 6px;color:var(--soft)}
@@ -96,6 +101,7 @@ details ul{margin:8px 0 4px;padding-left:20px}
     <div class="board">
       <svg id="map" role="img" aria-label="Hex map. Tap a highlighted tile next to your army to move."></svg>
       <div id="peek" aria-live="polite"></div>
+      <div id="ev" role="dialog" aria-labelledby="evT"><div><h2 id="evT"></h2><p id="evP"></p><div class="perks" id="evO"></div></div></div>
       <div id="end"><div><h2 id="endT"></h2><div id="endP"></div><button id="again" type="button">New run</button></div></div>
     </div>
     <div id="log"></div>
@@ -115,6 +121,7 @@ details ul{margin:8px 0 4px;padding-left:20px}
         <li>A tile's effect happens the first time you enter it. Visited tiles are dimmed and give nothing again.</li>
         <li>Crossing a lake doubles that move's food, water and supply costs. Marching onto hills halves the food and water cost.</li>
         <li>With no supplies left, 10% of your troops desert each move.</li>
+        <li>Encounter tiles (a signpost with a ?) hold a random event. When you arrive you choose what to do, and each choice shows its effect first.</li>
         <li>On Normal and Hard, fog hides the map. You see the tiles around everywhere you've been, and from mountains you see two tiles out.</li>
         <li>You lose if food or water runs out, or your troops reach zero.</li>
         <li>Every map has at least one winning route, though forest ambushes can still go against you.</li>
@@ -152,11 +159,45 @@ const T = {
   desert:  {name:'Desert',    fill:'#e8c872', dark:'#c9a54c', w:9,  fx:{water:-10}, txt:'−10 water'},
   swamp:   {name:'Swamp',     fill:'#5f7a4a', dark:'#3f5532', w:8,  fx:{troops:-8}, txt:'−8 troops (sickness)'},
   snow:    {name:'Tundra',    fill:'#e6eef2', dark:'#b7c7cf', w:7,  fx:{food:-8}, txt:'−8 food'},
+  event:   {name:'Encounter', fill:'#7fc4b8', dark:'#4f9488', w:4,  fx:{}, txt:'Something happens here: you choose what to do'},
   camp:    {name:'Camp',      fill:'#a8c686', dark:'#7d9b5c', w:0,  fx:{}, txt:'Your starting point'},
   exit:    {name:'Exit',      fill:'#f4d35e', dark:'#c9a634', w:0,  fx:{}, txt:'Reach this to win'}
 };
 const WAGON_FX = {supplies:10, food:10};
 const LABEL = {troops:'troops', food:'food', water:'water', supplies:'supplies'};
+
+// Events: met on encounter tiles. Each option shows its effect up front.
+const chance = p => Math.random() < p;
+const EVENTS = {
+  bandits:   {title:'Bandits block the road', txt:'Armed men demand tribute to let you pass.', opts:[
+    {name:'Pay them', txt:'−15 food', can:st=>st.food>=15, run:st=>{ st.food-=15; return 'You pay, and they melt back into the hills.'; }},
+    {name:'Fight them', txt:'You may lose 10 to 20 troops', run:st=>{ const n=10+Math.floor(Math.random()*11); st.troops-=n; return `You drive them off, but lose ${n} troops.`; }}]},
+  well:      {title:'An old well', txt:'The water looks clear, but the stones are stained.', opts:[
+    {name:'Drink deep', txt:'+25 water, but a 30% chance of sickness (−10 troops)', run:st=>{ st.water+=25; if (chance(.3)){ st.troops-=10; return 'Fresh water, +25, but 10 troops fall sick.'; } return 'Cool, clean water: +25.'; }},
+    {name:'Boil it first', txt:'+15 water, −3 supplies', can:st=>st.supplies>=3, run:st=>{ st.water+=15; st.supplies-=3; return 'Slow, but safe: +15 water.'; }}]},
+  scout:     {title:'A wounded scout', txt:'He knows this land, and could map it for you.', fogOnly:true, opts:[
+    {name:'Tend his wounds', txt:'−5 supplies, and he reveals the whole map', can:st=>st.supplies>=5, run:st=>{ st.supplies-=5; g.tiles.forEach(t=>t.vis=true); return 'He sketches every valley and river for you. The fog lifts.'; }},
+    {name:'Leave him', txt:'Nothing happens', run:()=>'You march on without him.'}]},
+  deserters: {title:'Deserters', txt:'Soldiers from a broken army ask to join you.', opts:[
+    {name:'Take them in', txt:'+12 troops (more mouths to feed)', run:st=>{ st.troops+=12; return '12 grateful soldiers join your ranks.'; }},
+    {name:'Send them away', txt:'Nothing happens', run:()=>'They trudge off down the road.'}]},
+  merchant:  {title:'A merchant caravan', txt:'A trader offers a deal.', opts:[
+    {name:'Buy food', txt:'−8 supplies, +25 food', can:st=>st.supplies>=8, run:st=>{ st.supplies-=8; st.food+=25; return 'A fair trade: +25 food.'; }},
+    {name:'Buy water', txt:'−8 supplies, +25 water', can:st=>st.supplies>=8, run:st=>{ st.supplies-=8; st.water+=25; return 'A fair trade: +25 water.'; }},
+    {name:'No deal', txt:'Nothing happens', run:()=>'The caravan rolls on.'}]},
+  hunt:      {title:'Hunting grounds', txt:'Deer graze in a quiet valley.', opts:[
+    {name:'Hunt', txt:'+20 food, −3 supplies', can:st=>st.supplies>=3, run:st=>{ st.food+=20; st.supplies-=3; return 'A good hunt: +20 food.'; }},
+    {name:'Move on', txt:'Nothing happens', run:()=>'You leave the deer in peace.'}]},
+  fort:      {title:'A ruined fort', txt:'Something may be left in the stores, or someone may be waiting.', opts:[
+    {name:'Search it', txt:'+12 supplies, but a 30% chance of ambush (−12 troops)', run:st=>{ st.supplies+=12; if (chance(.3)){ st.troops-=12; return 'Supplies found, +12, but raiders strike: 12 troops lost.'; } return 'The old stores are full: +12 supplies.'; }},
+    {name:'Leave it', txt:'Nothing happens', run:()=>'You give the ruins a wide berth.'}]},
+  storm:     {title:'A storm rolls in', txt:'Dark clouds race across the sky.', opts:[
+    {name:'Shelter and wait', txt:'Costs another move\'s food and water', run:st=>{ const c=costOf('grass', st); st.food-=c.food; st.water-=c.water; return `You wait it out: −${c.food} food, −${c.water} water.`; }},
+    {name:'Press on', txt:'50% chance to lose 8 supplies', run:st=>{ if (chance(.5)){ st.supplies=Math.max(0, st.supplies-8); return 'The storm tears through your wagons: −8 supplies.'; } return 'You push through the storm unharmed.'; }}]},
+  shrine:    {title:'A hilltop shrine', txt:'Pilgrims gather here.', opts:[
+    {name:'Leave an offering', txt:'−10 food, and a 50% chance that 20 pilgrims join you', can:st=>st.food>=10, run:st=>{ st.food-=10; if (chance(.5)){ st.troops+=20; return '20 pilgrims take up arms and join you.'; } return 'The pilgrims bless you, but stay at the shrine.'; }},
+    {name:'Walk on', txt:'Nothing happens', run:()=>'You pass the shrine by.'}]}
+};
 
 // Upgrades: pick one after each map; each lasts for the rest of the run.
 const PERKS = {
@@ -243,6 +284,7 @@ const DECOR = {
     ? `<ellipse cx="${a}" cy="${b}" rx="9" ry="4" fill="#4a6f7a"/>`
     : `<path d="M${a},${b} v-12 M${a-4},${b} l-2,-9 M${a+4},${b} l2,-9" stroke="#2f4224" stroke-width="2"/><ellipse cx="${a}" cy="${b-13}" rx="1.8" ry="3.5" fill="#6b4a2b"/>`).join(''),
   snow:()=>spots(9).map(([a,b])=>`<circle cx="${a}" cy="${b}" r="${rnd(2,3.5).toFixed(1)}" fill="#fff"/>`).join(''),
+  event:()=>`<ellipse cx="0" cy="26" rx="16" ry="5" fill="rgba(0,0,0,.18)"/><rect x="-2.5" y="-8" width="5" height="34" fill="#5a3a1e"/><rect x="-19" y="-30" width="38" height="25" rx="4" fill="#f4e3c1" stroke="#5a3a1e" stroke-width="2.5"/><text x="0" y="-10" text-anchor="middle" font-size="22" font-weight="800" font-family="sans-serif" fill="#a8432f">?</text>`,
   camp:()=>[[-14,8],[14,8],[0,-10]].map(([a,b])=>`<path d="M${a-12},${b+8} L${a},${b-10} L${a+12},${b+8}z" fill="#f1ead8"/><path d="M${a},${b-10} L${a+12},${b+8} L${a+3},${b+8}z" fill="#cfc4a8"/>`).join(''),
   exit:()=>`<rect x="-3" y="-30" width="5" height="52" fill="#5a3a1e"/><path d="M2,-30 h30 l-8,10 l8,10 h-30z" fill="#d7263d"/><ellipse cx="0" cy="22" rx="16" ry="5" fill="rgba(0,0,0,.2)"/>`
 };
@@ -306,10 +348,13 @@ function newGame(carry){
   } while (tries < 50 && !winnable(g.tiles, g.pos, g.exit, g.wagon, g.st));
   svg.dataset.tries = tries;
   g.tiles.forEach(t=>t.decor = DECOR[t.type]());
+  const evs = shuffle(Object.keys(EVENTS).filter(k => !EVENTS[k].fogOnly || D.fog));
+  g.tiles.filter(t=>t.type==='event').forEach((t,n)=>t.event = evs[n % evs.length]);
   g.trail = [g.pos];
   reveal(g.pos, has('scouts') ? 2 : 1);
   document.getElementById('end').classList.remove('show');
   hidePeek();
+  document.getElementById('ev').classList.remove('show');
   log(run.level === 1 ? `Map 1 of ${MAPS}. Lead your army across ${MAPS} maps. What's left of it carries on to the next map.` : `Map ${run.level} of ${MAPS}. Your army marches on, and the land grows harsher.`, D.fog ? 'Fog hides the map. Tap a highlighted tile next to your army to march there.' : 'Tap a highlighted tile next to your army to march there.');
   draw({});
 }
@@ -361,15 +406,15 @@ function winnable(tiles, from, to, wagon, start){
 const fmt = fx => Object.entries(fx).map(([k,v])=>`${v>0?'+':'−'}${Math.abs(v)} ${LABEL[k]}`).join(', ');
 
 function move(i){
-  if (g.over || !neighbours(g.pos).includes(i)) return;
-  const t = g.tiles[i], st = g.st, before = {...st}, lines = [];
+  if (g.over || g.busy || !neighbours(g.pos).includes(i)) return;
+  const t = g.tiles[i], st = g.st, before = {...st}, lines = [], meet = !t.seen && t.type === 'event';
   // Tile effect, only on the first visit.
   if (!t.seen && t.type !== 'exit'){
     const fx = tileFx(t.type);
     let pre = '';
     if (t.type === 'forest' && !has('rangers') && Math.random() < .25){ fx.troops = -10; pre = 'Ambush! '; }
     for (const k in fx) st[k] += fx[k];
-    lines.push(pre + T[t.type].name + ': ' + (fmt(fx) || 'nothing here'));
+    lines.push(t.type === 'event' ? 'You come upon something…' : pre + T[t.type].name + ': ' + (fmt(fx) || 'nothing here'));
     if (t.type === 'village') g.villages++;
     if (t.type === 'swamp' || t.type === 'desert') g.swamped = true;
   } else lines.push(T[t.type].name + ': ' + (t.type === 'exit' ? 'you made it' : 'already visited'));
@@ -389,7 +434,33 @@ function move(i){
   log(lines[0], march);
   const delta = {}; for (const k in st) delta[k] = st[k] - before[k];
   draw(delta);
+  if (meet && !dead(st)) return showEvent(t, before);
   check();
+}
+
+// Show an encounter's choice. The map waits until you pick.
+function showEvent(t, before){
+  const ev = EVENTS[t.event];
+  g.busy = true;
+  document.getElementById('evT').textContent = ev.title;
+  document.getElementById('evP').textContent = ev.txt;
+  document.getElementById('evO').innerHTML = ev.opts.map((o,n)=>`<button type="button" class="perk" data-o="${n}"${o.can && !o.can(g.st) ? ' disabled' : ''}><b>${o.name}</b><small>${o.txt}${o.can && !o.can(g.st) ? ' (you can\'t afford this)' : ''}</small></button>`).join('');
+  document.getElementById('ev').classList.add('show');
+  document.getElementById('evO').onclick = e=>{
+    const b = e.target.closest('.perk');
+    if (!b || b.disabled) return;
+    const res = ev.opts[+b.dataset.o].run(g.st);
+    g.st.troops = Math.max(0, g.st.troops);
+    g.busy = false;
+    document.getElementById('ev').classList.remove('show');
+    // Remove the choices so an old encounter can never be chosen again.
+    document.getElementById('evO').onclick = null;
+    document.getElementById('evO').innerHTML = '';
+    log(`${ev.title}: ${res}`, lastLog[1]);
+    const delta = {}; for (const k in g.st) delta[k] = g.st[k] - before[k];
+    draw(delta);
+    check();
+  };
 }
 
 function check(){
@@ -476,7 +547,7 @@ function preview(i){
   const ty = T[t.type], wagon = i === g.wagon && !g.wagonGot;
   if (i === g.pos){ el.innerHTML = `<p><b>${ty.name}:</b> your army is here.</p><p>Tap a highlighted tile next to it to plan a move.</p>`; return; }
   const fresh = !t.seen && t.type !== 'exit';
-  let what = t.type === 'exit' ? 'Reach this to clear the map.' : fresh ? tileText(t.type) + '.' : 'Already visited: no effect, just the marching cost.';
+  let what = t.type === 'exit' ? 'Reach this to clear the map.' : fresh && t.type === 'event' ? 'Something is happening here. You\'ll choose what to do when you arrive.' : fresh ? tileText(t.type) + '.' : 'Already visited: no effect, just the marching cost.';
   if (wagon) what += ` The lost wagon is here: ${fmt(WAGON_FX)}.`;
   const lines = [`<b>${ty.name}:</b> ${what}`];
   if (!g.over && neighbours(g.pos).includes(i)){
@@ -560,7 +631,7 @@ function drawLegend(){
 
 svg.addEventListener('click', e=>{
   const h = e.target.closest('[data-i]');
-  if (!h || g.over) return;
+  if (!h || g.over || g.busy) return;
   const i = +h.dataset.i;
   if (neighbours(g.pos).includes(i) && (HOVER || quick || g.sel === i)){ g.sel = -1; hidePeek(); move(i); return; }
   // First tap: select a reachable tile (or just inspect any other one) and show the preview.
@@ -569,7 +640,7 @@ svg.addEventListener('click', e=>{
   preview(i);
 });
 if (HOVER){
-  svg.addEventListener('mouseover', e=>{ const h = e.target.closest('[data-i]'); if (h && !g.over) preview(+h.dataset.i); });
+  svg.addEventListener('mouseover', e=>{ const h = e.target.closest('[data-i]'); if (h && !g.over && !g.busy) preview(+h.dataset.i); });
   svg.addEventListener('mouseleave', ()=>{ if (!g.over) restoreLog(); });
 }
 document.getElementById('diff').addEventListener('click', e=>{
